@@ -1,0 +1,6 @@
+experiment_id,model,preprocess,kernel,C,gamma,train_size,validation_roc_auc,validation_log_loss,validation_balanced_accuracy,notes
+E001,majority_baseline,none,,,,7000,,,,
+E002,logistic,median_impute_only,linear,1,,7000,,,,
+E003,logistic,median_impute_standardize,linear,1,,7000,,,,
+E004,svm,median_impute_standardize,linear,1,,7000,,,,
+E005,svm,median_impute_standardize,rbf,1,scale,7000,,,,

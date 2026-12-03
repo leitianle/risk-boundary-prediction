@@ -1,0 +1,656 @@
+\documentclass[UTF8,a4paper,11pt,fontset=windows]{ctexart}
+
+\usepackage{geometry}
+\geometry{left=22mm,right=22mm,top=24mm,bottom=22mm}
+\usepackage{amsmath}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{longtable}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{float}
+\usepackage{enumitem}
+\usepackage{caption}
+\usepackage{listings}
+\usepackage{fancyhdr}
+\usepackage{hyperref}
+\usepackage{titlesec}
+
+\graphicspath{{figures/}}
+\hypersetup{
+  hidelinks,
+  pdftitle={逻辑回归与 SVM：从实验过程到分类器},
+  pdfauthor={课程作业}
+}
+
+\captionsetup{
+  font=small,
+  labelfont=bf,
+  labelsep=quad
+}
+
+\lstdefinestyle{pythonstyle}{
+  language=Python,
+  basicstyle=\ttfamily\scriptsize,
+  keywordstyle=\bfseries,
+  commentstyle=\itshape,
+  stringstyle=\ttfamily,
+  numbers=none,
+  frame=single,
+  breaklines=true,
+  breakatwhitespace=false,
+  columns=fullflexible,
+  keepspaces=true,
+  showstringspaces=false,
+  tabsize=4,
+  xleftmargin=0.8em,
+  xrightmargin=0.8em,
+  aboveskip=0.6em,
+  belowskip=0.8em
+}
+\lstset{style=pythonstyle}
+
+\titleformat{\section}
+  {\Large\bfseries}
+  {\thesection}{0.8em}{}
+  [\vspace{-0.35em}\rule{\linewidth}{0.6pt}]
+\titleformat{\subsection}
+  {\large\bfseries}
+  {\thesubsection}{0.7em}{}
+\titlespacing*{\section}{0pt}{1.4em}{0.7em}
+\titlespacing*{\subsection}{0pt}{1.0em}{0.45em}
+
+\setlength{\parindent}{2em}
+\setlength{\parskip}{0.25em}
+\setlength{\emergencystretch}{2em}
+\linespread{1.18}
+\setlist[itemize]{leftmargin=2em,itemsep=0.25em,topsep=0.35em}
+\setlist[enumerate]{leftmargin=2.2em,itemsep=0.25em,topsep=0.35em}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small 逻辑回归与 SVM：从实验过程到分类器}
+\fancyhead[R]{\small 实验报告}
+\fancyfoot[L]{\small 逻辑回归与 SVM 实验报告}
+\fancyfoot[R]{\small 第 \thepage\ 页}
+\renewcommand{\headrulewidth}{0.4pt}
+\renewcommand{\footrulewidth}{0.4pt}
+
+\newcommand{\code}[1]{\texttt{\detokenize{#1}}}
+
+\begin{document}
+
+\begin{titlepage}
+  \thispagestyle{empty}
+  \vspace*{15mm}
+  \begin{flushright}
+    {\rule{4mm}{34mm}}\hspace{4mm}
+    \begin{minipage}[b]{0.78\textwidth}
+      \raggedleft
+      {\heiti\bfseries\fontsize{28}{36}\selectfont 逻辑回归与 SVM\par}
+      \vspace{7mm}
+      {\heiti\Large 从实验过程到分类器\par}
+      \vspace{4mm}
+      {\large 数据审计，控制变量实验，误差分析和私测预测\par}
+    \end{minipage}
+  \end{flushright}
+  \vspace{42mm}
+  \begin{center}
+    {\rule{0.65\textwidth}{0.6pt}\par}
+    \vspace{12mm}
+    {\large 课程作业实验报告\par}
+    \vspace{4mm}
+    {\large 2026-10-28\par}
+  \end{center}
+  \vfill
+  \begin{center}
+    \small
+    本报告全部数值均由随附 \code{experiment.ipynb} 在本地完整运行生成。
+  \end{center}
+\end{titlepage}
+
+\section*{摘要}
+\addcontentsline{toc}{section}{摘要}
+
+本次实验使用逻辑回归、线性 SVM 和 RBF SVM 完成一个客户高风险事件二分类任务。训练集、验证集
+和私测集分别有 7,000、2,000 和 3,000 条样本，训练集与验证集的正类率分别为 39.73\% 和
+40.00\%。数据中有三列存在少量缺失值，处理时只使用训练集的中位数，避免把验证集信息带入训练过程。
+
+在预处理对照中，标准化对 RBF SVM 的影响最大。未标准化时，RBF SVM 的验证 ROC-AUC 只有
+0.5048，标准化后提高到 0.6502。对三个右偏特征做 \code{log1p} 后，结果与只标准化十分接近，
+没有稳定提高，因此后续实验采用中位数填补加标准化的方案。
+
+模型比较中，标准化逻辑回归的验证 ROC-AUC 为 0.6754，log loss 为 0.6269，略好于线性 SVM
+和 RBF SVM。RBF SVM 调参后得到的最好三随机种子平均 AUC 为 0.6735，与逻辑回归的差距很小。
+考虑到逻辑回归的 AUC、log loss 和可解释性稍好，最终选择 \(C=1.0\) 的标准化逻辑回归。私测预测
+前将训练集与验证集合并，共使用 9,000 条有标签样本重新训练，最终输出 3,000 条概率预测。
+
+\section{数据审计、评价指标与基线}
+
+\subsection{数据概况}
+
+样本 ID 只用于识别记录，未作为特征。三份数据均无重复样本 ID；去掉 ID 和标签后，训练集、
+验证集和私测集也没有完全重复行。训练集与验证集的特征均值差异均小于 0.05 个训练标准差，
+未见明显协变量漂移。\code{score_a} 与 \code{score_b} 的相关系数为 0.776，年龄与工作年限的
+相关系数为 0.337，其余特征之间相关性很弱。
+
+\code{annual_income}、\code{monthly_txn} 和 \code{credit_limit} 的偏度分别为 2.356、2.972
+和 2.344，属于明显右偏分布；IQR 规则识别的高值比例约为 5\%，但这些高值呈连续尾部形态，
+更可能是自然长尾而非录入错误。本次不直接删除异常值，以免删除真实高风险群体。缺失率最高的是
+\code{annual_income}（2.83\%），其次为 \code{utilization}（1.91\%）和 \code{score_b}
+（1.34\%）。
+
+\begin{table}[H]
+\centering
+\caption{训练集特征统计摘要}
+\label{tab:audit}
+\small
+\begin{tabular}{lrrrrrrr}
+\toprule
+特征 & 缺失数 & 均值 & 中位数 & P99 & 偏度 & 与标签相关 \\
+\midrule
+\code{age} & 0 & 44.111 & 44.434 & 69.473 & -0.022 & +0.031 \\
+\code{annual_income} & 198 & 86,619 & 69,866 & 323,138 & 2.356 & +0.008 \\
+\code{debt_ratio} & 0 & 0.323 & 0.306 & 0.725 & 0.462 & +0.150 \\
+\code{utilization} & 134 & 0.388 & 0.372 & 0.850 & 0.319 & +0.141 \\
+\code{late_payments} & 0 & 1.541 & 1.000 & 5.000 & 0.656 & +0.122 \\
+\code{account_months} & 0 & 84.818 & 84.439 & 202.292 & 0.266 & -0.035 \\
+\code{monthly_txn} & 0 & 42.245 & 31.479 & 182.634 & 2.972 & +0.023 \\
+\code{credit_limit} & 0 & 53,214 & 41,806 & 207,263 & 2.344 & +0.083 \\
+\code{score_a} & 0 & 648.419 & 648.429 & 827.348 & -0.016 & -0.114 \\
+\code{score_b} & 94 & 641.337 & 641.915 & 815.547 & -0.008 & -0.106 \\
+\code{employment_years} & 0 & 6.450 & 5.834 & 20.162 & 0.637 & -0.001 \\
+\code{region_risk} & 0 & -0.001 & 0.004 & 1.962 & 0.002 & +0.104 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.96\textwidth]{data_audit.png}
+\caption{数据审计：缺失率、特征相关性及关键特征与标签的关系}
+\label{fig:audit}
+\end{figure}
+
+从单变量趋势看，\code{debt_ratio}、\code{utilization}、\code{late_payments} 和
+\code{region_risk} 升高时正类率总体上升，\code{score_a} 与 \code{score_b} 升高时正类率
+下降。\code{late_payments=7} 只有 3 条样本且正类率为 1，因此该端点不能单独作为稳定规则，
+模型依赖的是整体分段趋势而不是孤立端点。
+
+\subsection{评价指标与基线}
+
+ROC-AUC 作为主指标，因为它在固定概率输出下不依赖分类阈值，适合比较区分能力；log loss 作为
+次指标，直接检查概率校准；同时报告 accuracy、balanced accuracy 和 F1。验证集正类率约
+40\%，并非强不平衡，但仅看 accuracy 仍会被多数类占优，因此 balanced accuracy 与 F1 是
+必要补充。所有阈值类指标固定使用 0.5，避免不同实验中切换阈值造成不可比。
+
+\begin{lstlisting}
+def probability_metrics(y_true, probability):
+    prediction = (probability >= 0.5).astype(int)
+    return {
+        "roc_auc": roc_auc_score(y_true, probability),
+        "log_loss": log_loss(y_true, probability),
+        "balanced_accuracy": balanced_accuracy_score(y_true, prediction),
+        "accuracy": accuracy_score(y_true, prediction),
+        "f1": f1_score(y_true, prediction),
+    }
+\end{lstlisting}
+
+\begin{table}[H]
+\centering
+\caption{两个基线模型的验证集结果}
+\begin{tabular}{lrrrrr}
+\toprule
+模型 & ROC-AUC & Log loss & Balanced acc. & Accuracy & F1 \\
+\midrule
+多数类先验 & 0.5000 & 0.6730 & 0.5000 & 0.6000 & 0.0000 \\
+仅中位数填补的逻辑回归 & 0.6383 & 0.6446 & 0.5658 & 0.6240 & 0.3691 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+多数类基线以训练集正类率作为恒定概率，硬预测始终为 0。它的 log loss 为 0.6730，
+balanced accuracy 为 0.5000、F1 为 0。仅中位数填补、不做标准化的逻辑回归得到
+ROC-AUC 0.6383、log loss 0.6446，说明特征包含一定信号，但原始量纲对数值优化和系数
+尺度产生不利影响。该模型同时作为条件 A 的逻辑回归结果。
+
+\section{标准化控制实验}
+
+\subsection{控制方式}
+
+条件 A 只做中位数填补；条件 B 做中位数填补和 \code{StandardScaler}；条件 C 对
+\code{annual_income}、\code{monthly_txn}、\code{credit_limit} 做 \code{log1p}，再做中位数
+填补与标准化。除预处理外，逻辑回归固定 \(C=1\)、lbfgs、\code{max_iter=5000}；RBF SVM 固定
+\(C=1\)、\code{gamma=scale}、\code{probability=True}；随机种子均为 42，训练集和验证集固定，
+阈值均为 0.5。所有变换器只在训练集上拟合，再应用于验证集。
+
+\begin{lstlisting}
+LOG1P_COLUMNS = ["annual_income", "monthly_txn", "credit_limit"]
+
+def make_preprocessor(condition):
+    if condition == "A":
+        return ColumnTransformer([
+            ("numeric", SimpleImputer(strategy="median"), features)
+        ])
+    if condition == "B":
+        return ColumnTransformer([
+            ("numeric", Pipeline([
+                ("imputer", SimpleImputer(strategy="median")),
+                ("scaler", StandardScaler()),
+            ]), features)
+        ])
+    return ColumnTransformer([
+        ("log1p", Pipeline([
+            ("imputer", SimpleImputer(strategy="median")),
+            ("log1p", FunctionTransformer(np.log1p)),
+            ("scaler", StandardScaler()),
+        ]), LOG1P_COLUMNS),
+        ("numeric", Pipeline([
+            ("imputer", SimpleImputer(strategy="median")),
+            ("scaler", StandardScaler()),
+        ]), [c for c in features if c not in LOG1P_COLUMNS]),
+    ])
+\end{lstlisting}
+
+\begin{table}[H]
+\centering
+\caption{逻辑回归和 RBF SVM 的 A/B/C 控制实验结果}
+\label{tab:preprocess}
+\scriptsize
+\setlength{\tabcolsep}{3.2pt}
+\begin{tabular}{lrrrrrr}
+\toprule
+预处理 & 模型 & ROC-AUC & Log loss & Balanced acc. & Accuracy & F1 \\
+\midrule
+A & LogisticRegression & 0.6383 & 0.6446 & 0.5658 & 0.6240 & 0.3691 \\
+A & SVC-RBF & 0.5048 & 0.6721 & 0.5031 & 0.6020 & 0.0173 \\
+B & LogisticRegression & 0.6754 & 0.6269 & 0.6033 & 0.6495 & 0.4595 \\
+B & SVC-RBF & 0.6502 & 0.6387 & 0.5871 & 0.6415 & 0.4128 \\
+C & LogisticRegression & 0.6749 & 0.6268 & 0.6044 & 0.6500 & 0.4624 \\
+C & SVC-RBF & 0.6502 & 0.6385 & 0.5794 & 0.6340 & 0.4010 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\textwidth]{preprocessing_controls.png}
+\caption{预处理条件对 ROC-AUC 和 log loss 的影响}
+\label{fig:preprocess}
+\end{figure}
+
+\subsection{结果解释}
+
+\begin{itemize}
+  \item 逻辑回归从 A 到 B，ROC-AUC 由 0.6383 上升到 0.6754，log loss 由 0.6446 降到
+  0.6269，balanced accuracy 提高约 0.0375。原因是 \code{annual_income}、
+  \code{credit_limit} 等列的数量级远大于其他变量，未标准化时 L2 正则对不同系数的惩罚
+  不在同一尺度上。
+  \item RBF SVM 对尺度更敏感。条件 A 的 ROC-AUC 只有 0.5048，几乎等同随机；条件 B 提高
+  到 0.6502。RBF 核使用欧氏距离，若未标准化，距离会几乎完全由收入、信用额度等大数值列决定。
+  \item 条件 C 与 B 的差异很小：逻辑回归 AUC 从 0.6754 变为 0.6749，RBF 从 0.6502 变为
+  0.6502；log loss 只有约 0.0001 的变化。\code{log1p} 压缩了右尾，但这些特征与标签的关系
+  较弱，压缩尾部没有提供稳定增益，反而改变了少数高值样本的相对距离。为保持模型简单，后续
+  选择条件 B。
+\end{itemize}
+
+综合两组结果，条件 B 的平均验证 AUC 最高，逻辑回归的 log loss 也最低。条件 C 虽然没有明显
+变差，但没有带来稳定收益，因此后续使用条件 B。
+
+\section{逻辑回归、线性 SVM 与 RBF SVM}
+
+\subsection{比较设置}
+
+固定预处理条件 B、\(C=1\)、随机种子 42、训练集与验证集、0.5 阈值和评价指标，只改变模型族。
+线性 SVM 与 RBF SVM 均使用 \code{SVC(probability=True)}，因此三者都能给出 \([0,1]\) 概率，
+可公平计算 log loss。RBF SVM 的 gamma 使用 scale。
+
+\begin{lstlisting}
+models = {
+    "LogisticRegression": make_logreg("B", C=1, seed=42),
+    "LinearSVM": make_svm("B", kernel="linear", C=1, seed=42),
+    "RBFSVM": make_svm("B", kernel="rbf", C=1,
+                       gamma="scale", seed=42),
+}
+\end{lstlisting}
+
+\begin{table}[H]
+\centering
+\caption{模型族比较，预处理均为条件 B，主要超参数保持一致}
+\begin{tabular}{lrrrrr}
+\toprule
+模型 & ROC-AUC & Log loss & Balanced acc. & Accuracy & F1 \\
+\midrule
+LogisticRegression & 0.6754 & 0.6269 & 0.6033 & 0.6495 & 0.4595 \\
+SVC-Linear & 0.6738 & 0.6276 & 0.6015 & 0.6465 & 0.4599 \\
+SVC-RBF & 0.6502 & 0.6387 & 0.5871 & 0.6415 & 0.4128 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.82\textwidth]{model_comparison.png}
+\caption{三个模型在验证集上的主要指标比较}
+\label{fig:modelcompare}
+\end{figure}
+
+逻辑回归与线性 SVM 的 AUC 只差 0.0016，F1 几乎相同，说明当前数据的主要边界仍可由线性
+得分较好描述。RBF SVM 的验证 AUC 降低了 0.0252，log loss 增加了 0.0118，说明 12 维空间
+中更强的局部性没有捕获到稳定的非线性收益，反而增加了估计方差。逻辑回归因此在本阶段排名
+第一，但领先幅度很小，不能把差异解释为显著优势。
+
+\section{RBF SVM 超参数控制实验}
+
+\subsection{实验设计}
+
+第一阶段固定 \code{gamma=scale}，只改变 \(C\in\{0.1,1,10,100\}\)；第二阶段固定第一阶段
+最优 \(C\)，改变 \(\gamma\in\{\text{scale},0.01,0.1\}\)。每个设置使用 42、2025、2026
+三个随机种子。这里的随机种子主要影响 SVC 概率校准和优化细节，并不等同于三次独立数据划分。
+报告给出三种子均值和标准差，并以平均验证 ROC-AUC 为选择依据，log loss 作为同分时的次依据。
+
+\begin{lstlisting}
+for C in [0.1, 1.0, 10.0, 100.0]:
+    for seed in [42, 2025, 2026]:
+        model = make_svm("B", kernel="rbf", C=C,
+                         gamma="scale", seed=seed)
+        model.fit(X_train, y_train)
+        probability = model.predict_proba(X_validation)[:, 1]
+
+best_C = 0.1
+for gamma in [0.01, 0.1]:
+    for seed in [42, 2025, 2026]:
+        model = make_svm("B", kernel="rbf", C=best_C,
+                         gamma=gamma, seed=seed)
+        model.fit(X_train, y_train)
+\end{lstlisting}
+
+\begin{table}[H]
+\centering
+\caption{第一阶段：固定 \code{gamma=scale}，三随机种子改变 C}
+\scriptsize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{rrrrrrrr}
+\toprule
+C & AUC 均值 & AUC 标准差 & Log loss 均值 & Log loss 标准差 & 训练 accuracy 均值 & 间隔违背率均值 & 支持向量比例均值 \\
+\midrule
+0.1 & 0.664108 & 0.000005 & 0.634322 & 0.000031 & 0.6603 & 0.9924 & 0.7930 \\
+1 & 0.650213 & 0.000009 & 0.638694 & 0.000032 & 0.6965 & 0.9661 & 0.7757 \\
+10 & 0.616514 & 0.000027 & 0.652361 & 0.000047 & 0.7609 & 0.9206 & 0.7651 \\
+100 & 0.567904 & 0.000011 & 0.666185 & 0.000007 & 0.6348 & 0.8501 & 0.7176 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[H]
+\centering
+\caption{第二阶段：固定 \(C=0.1\)，改变 gamma}
+\scriptsize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{lrrrrrrr}
+\toprule
+gamma & AUC 均值 & AUC 标准差 & Log loss 均值 & Log loss 标准差 & 训练 accuracy 均值 & 间隔违背率均值 & 支持向量比例均值 \\
+\midrule
+scale & 0.664108 & 0.000005 & 0.634322 & 0.000031 & 0.6603 & 0.9924 & 0.7930 \\
+0.01 & 0.673499 & 0.000044 & 0.629644 & 0.001072 & 0.6474 & 0.9999 & 0.7956 \\
+0.1 & 0.662151 & 0.000007 & 0.635217 & 0.000016 & 0.6642 & 0.9993 & 0.7980 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.62\textwidth]{hyperparameter_heatmap.png}
+\caption{RBF SVM 在三随机种子下的平均验证 AUC；白色格表示该组合未在对应阶段运行}
+\label{fig:hyper}
+\end{figure}
+
+\subsection{对实验问题的回答}
+
+\subsubsection*{问题 1：增大 C 时，训练误差和分类间隔如何变化？}
+
+\(C\) 是间隔违背惩罚的倒数。增大 \(C\) 表示更重视训练样本的分类正确性、减少间隔违背，
+但通常会牺牲间隔宽度并增加方差。在 \code{gamma=scale} 下，\(C\) 从 0.1 增至 1 再增至
+10 时，训练 accuracy 均值由 0.6603 升至 0.6965 和 0.7609，间隔违背率由 0.9924 降至
+0.9661 和 0.9206，支持向量比例由 0.7930 降至 0.7757 和 0.7651，符合上述预期。但
+\(C=100\) 时训练 accuracy 反而降到 0.6348，这是高惩罚下优化数值不稳定的现象，也提示
+不能凭名义上的 \(C\) 越大就越一定更拟合。
+
+\subsubsection*{问题 2：增大 gamma 时 RBF 核的有效影响范围如何变化？}
+
+RBF 核为 \(\exp(-\gamma\lVert x-z\rVert^2)\)，\(\gamma\) 越大，单个训练样本的影响范围越窄，
+决策边界越局部；\(\gamma\) 越小，边界越平滑。在固定 \(C=0.1\) 时，\(\gamma=0.01\)、
+scale、0.1 的平均验证 AUC 分别为 0.6735、0.6641、0.6622。0.01 的宽影响范围更接近
+线性平滑边界，效果最好；0.1 更局部，却没有提高验证性能，说明该数据不支持强局部边界。
+
+\subsubsection*{问题 3：哪些现象说明模型可能过拟合？}
+
+主要判据是训练端更“贴合”而验证端变差。例如 \(C=10\)、\code{gamma=scale} 时训练 accuracy
+为 0.7609、间隔违背率为 0.9206，但验证 AUC 只有 0.6165，明显低于 \(C=0.1\) 的 0.6641；
+\code{gamma=0.1} 相比 0.01 的训练 accuracy 略高，但验证 AUC 下降。这些组合把更多局部
+结构写进模型，却没有转化为验证区分能力，属于过拟合或方差过高的信号。支持向量比例高本身
+不必然等于过拟合，需要与训练端、验证端指标一起看。
+
+\subsubsection*{问题 4：为什么验证集最优参数不一定在教师私测集上最优？}
+
+验证集只有 2,000 条样本，AUC 的标准误和抽样波动足以覆盖本次模型之间约 0.002 的差距；
+同时，参数是在同一验证集上反复比较后选出的，存在选择偏差。私测集若在特征分布、标签噪声
+或样本构成上略有不同，验证集最优的局部折中点就会改变。三个随机种子只反映算法随机性，
+并不等同于三个独立验证集，因此不能完全消除这种泛化不确定性。所以报告应同时关注稳定性、
+模型复杂度和多种指标，而不是只追逐一个小数点后的最优。
+
+\section{最终模型、误差分析与私测预测}
+
+\subsection{最终选择}
+
+最终选择 \code{LogisticRegression}，\(C=1.0\)，中位数填补和 \code{StandardScaler}，
+\code{max_iter=5000}，随机种子 42，分类阈值 0.5。选择依据有三点：第一，验证 ROC-AUC
+为 0.6754，是候选模型中最高；第二，log loss 为 0.6269，概率校准和连续评分表现最好；
+第三，模型参数少、系数可解释，在差距很小的情况下优于更复杂的 RBF SVM。
+
+\begin{table}[H]
+\centering
+\caption{最终逻辑回归在验证集上的性能}
+\begin{tabular}{lr}
+\toprule
+指标 & 验证集结果 \\
+\midrule
+ROC-AUC & 0.675356 \\
+Log loss & 0.626877 \\
+Balanced accuracy & 0.603333 \\
+Accuracy & 0.649500 \\
+F1 & 0.459522 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[H]
+\centering
+\caption{最终模型的验证集混淆矩阵}
+\begin{tabular}{lrr}
+\toprule
+ & 预测 0 & 预测 1 \\
+\midrule
+真实 0 & 1001 & 199 \\
+真实 1 & 502 & 298 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+混淆矩阵显示模型的特异性约为 0.8342，但正类召回率约为 0.3725。也就是说，模型更擅长排除
+低风险样本，对高风险样本仍会漏报。这与 AUC 不高、概率集中在中间区间一致。提交文件输出
+的是概率而非硬标签，因此使用方仍可按实际成本选择阈值，而不必受 0.5 的限制。
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.98\textwidth]{final_performance.png}
+\caption{最终逻辑回归的 ROC、PR 和校准曲线，并对比调参后的 RBF SVM ROC 曲线}
+\label{fig:final}
+\end{figure}
+
+\subsection{误差样本选择规则}
+
+从验证集中选出互不重复的 12 个样本：4 个最终模型高置信度错误样本，按 \(|p-0.5|\) 从大到小
+选择；4 个低置信度样本，在剩余样本中按 \(|p-0.5|\) 从小到大选择；4 个模型明显不一致样本，
+在剩余样本中按逻辑回归与 RBF SVM 的预测类别差异和概率差从大到小选择。这样三类样本分别检查
+高置信错误、边界不稳定和模型族差异。
+
+\begin{table}[H]
+\centering
+\caption{高置信度错误样本}
+\scriptsize
+\setlength{\tabcolsep}{2.5pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lccccp{0.27\textwidth}p{0.27\textwidth}}
+\toprule
+样本 & 真值 & P(LR) & P(RBF) & 主要风险贡献 & 主要保护贡献 \\
+\midrule
+validation\_01465 & 1 & 0.0738 & 0.1073 & age=+0.058; monthly\_txn=+0.005 & utilization=-0.430; debt\_ratio=-0.378 \\
+validation\_01197 & 1 & 0.1143 & 0.1472 & annual\_income=+0.093; utilization=+0.079 & debt\_ratio=-0.626; region\_risk=-0.334 \\
+validation\_01786 & 1 & 0.1188 & 0.1169 & annual\_income=+0.012; employment\_years=+0.008 & utilization=-0.410; debt\_ratio=-0.379 \\
+validation\_01448 & 1 & 0.1217 & 0.1375 & annual\_income=+0.033; debt\_ratio=+0.029 & utilization=-0.432; score\_a=-0.410 \\
+\bottomrule
+\end{tabular}
+}
+\end{table}
+
+这 4 条样本都是被高置信度预测为 0 的真阳性。它们的共同点是 \code{debt_ratio} 和
+\code{utilization} 给出较强保护贡献，例如 validation\_01465 的 utilization=-0.430、
+debt\_ratio=-0.378；validation\_01197 的 debt\_ratio=-0.626。模型看到的是典型的低负债、
+低使用率画像，但真实标签仍为高风险，说明当前特征可能遗漏了组合风险、时间变化或随机标注噪声。
+RBF SVM 对这 4 条也没有明显纠正，进一步说明不是简单的线性阈值问题。
+
+\begin{table}[H]
+\centering
+\caption{低置信度样本}
+\scriptsize
+\setlength{\tabcolsep}{2.5pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lccccp{0.27\textwidth}p{0.27\textwidth}}
+\toprule
+样本 & 真值 & P(LR) & P(RBF) & 主要风险贡献 & 主要保护贡献 \\
+\midrule
+validation\_00162 & 1 & 0.5001 & 0.5510 & region\_risk=+0.228; utilization=+0.203 & score\_b=-0.055; employment\_years=-0.044 \\
+validation\_00499 & 0 & 0.4993 & 0.5588 & debt\_ratio=+0.472; account\_months=+0.133 & utilization=-0.099; region\_risk=-0.084 \\
+validation\_00783 & 0 & 0.4989 & 0.5095 & region\_risk=+0.390; late\_payments=+0.294 & credit\_limit=-0.143; utilization=-0.137 \\
+validation\_01754 & 0 & 0.5013 & 0.5661 & region\_risk=+0.296; late\_payments=+0.294 & utilization=-0.523; debt\_ratio=-0.138 \\
+\bottomrule
+\end{tabular}
+}
+\end{table}
+
+这 4 条样本的最终概率集中在 0.4989 到 0.5013，距 0.5 阈值极近，预测类别很容易因模型或
+校准变化翻转。它们通常同时带有互相冲突的风险和保护信号，例如 validation\_00499 的
+debt\_ratio 贡献为正 0.472，但 utilization 与 region\_risk 贡献为负；validation\_00162
+则由 region\_risk 和 utilization 推高风险。这类样本更适合结合业务成本设置阈值，而不是把
+0.5 当作绝对边界。
+
+\begin{table}[H]
+\centering
+\caption{模型明显不一致样本}
+\scriptsize
+\setlength{\tabcolsep}{2.5pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lccccp{0.27\textwidth}p{0.27\textwidth}}
+\toprule
+样本 & 真值 & P(LR) & P(RBF) & 主要风险贡献 & 主要保护贡献 \\
+\midrule
+validation\_00102 & 1 & 0.4232 & 0.5787 & monthly\_txn=+0.577; late\_payments=+0.294 & debt\_ratio=-0.385; utilization=-0.076 \\
+validation\_01804 & 1 & 0.4248 & 0.5697 & monthly\_txn=+0.538; debt\_ratio=+0.494 & late\_payments=-0.310; score\_a=-0.264 \\
+validation\_01177 & 0 & 0.4710 & 0.5923 & credit\_limit=+0.821; region\_risk=+0.322 & utilization=-0.426; late\_payments=-0.310 \\
+validation\_00008 & 0 & 0.4302 & 0.5320 & credit\_limit=+0.645; utilization=+0.351 & debt\_ratio=-0.610; region\_risk=-0.323 \\
+\bottomrule
+\end{tabular}
+}
+\end{table}
+
+4 条不一致样本都由逻辑回归预测为 0、RBF SVM 预测为 1。validation\_00102 和
+validation\_01804 的真值为 1，RBF 的局部边界把它们的概率提高到约 0.57，而逻辑回归保持在
+约 0.42，说明 RBF 对 monthly\_txn、debt\_ratio 等组合更敏感。相反，validation\_01177 和
+validation\_00008 的真值为 0，RBF 却因 credit\_limit 等较高值把概率推到 0.53 以上，形成
+假阳性。因此模型不一致既可能纠正线性模型的漏报，也可能放大 RBF 对局部距离的过度反应。
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.55\textwidth]{error_analysis.png}
+\caption{选中的验证样本在逻辑回归与 RBF SVM 概率空间中的位置}
+\label{fig:errors}
+\end{figure}
+
+\subsection{私测预测流程}
+
+验证集只用于实验选择。确定最终模型后，将原训练集与验证集合并为 9,000 条有标签样本，重新
+拟合中位数填补、\code{StandardScaler} 和 \code{LogisticRegression}，再用同一模型预测
+\code{private_test.csv}。这样既不使用私测标签，也避免了仅用 7,000 条样本训练而浪费验证集
+中已公开的标签。
+
+\begin{lstlisting}
+full_train = pd.concat([train, validation], ignore_index=True)
+final_model.fit(full_train[features], full_train["label"])
+
+probability = final_model.predict_proba(
+    private_test[features]
+)[:, 1]
+
+submission = pd.DataFrame({
+    "sample_id": private_test["sample_id"],
+    "prediction": np.clip(probability, 0.0, 1.0),
+})
+submission.to_csv("predictions.csv", index=False, float_format="%.6f")
+\end{lstlisting}
+
+\begin{sloppypar}
+\code{predictions.csv} 共 3,000 行，列名为 \code{sample_id} 和 \code{prediction}，
+样本 ID 与 \code{sample_submission.csv} 完全一致，概率范围为 0.0731 到 0.9004。
+\end{sloppypar}
+
+\section{结论、局限与改进方向}
+
+\subsection{主要结论}
+\begin{itemize}
+  \item 标准化是本次实验最重要的预处理。它使逻辑回归 AUC 从 0.6383 提升到 0.6754，
+  使 RBF SVM 从近随机提升到 0.6502。
+  \item \code{log1p} 在分布上合理，但没有带来稳定验证收益。复杂预处理应当由对照实验决定，
+  而不是只看偏度。
+  \item 逻辑回归的验证 AUC 和 log loss 最好；线性 SVM 紧随其后，说明当前信号主要是近似
+  线性的。RBF SVM 没有获得明显非线性优势。
+  \item RBF SVM 的最优组合为 \(C=0.1\)、\(\gamma=0.01\)，三随机种子平均 AUC=0.6735，
+  仍略低于最终逻辑回归。
+  \item 误差样本显示高风险漏报、阈值附近不稳定和 RBF 局部边界差异同时存在。提高数据质量
+  或补充时间维度特征，可能比继续扩大模型复杂度更有效。
+\end{itemize}
+
+\subsection{局限与改进}
+
+第一，验证集只有 2,000 条，且同一验证集被用于多轮模型选择，模型间微小的 AUC 差异存在选择
+偏差。第二，三个随机种子只捕捉算法随机性，未捕捉训练集重采样差异；未来可补充 5 折分层
+交叉验证、重复分层交叉验证或对私测集做分布监控。第三，当前 0.5 阈值导致正类召回偏低，
+若业务更重视漏报，可基于验证集成本曲线选择更低阈值。第四，可尝试缺失指示变量、分数均值/
+差异和收入信用比等少量可解释特征，但必须继续采用独立验证和预先定义的评价标准。
+
+\appendix
+\section{可复现性与 AI 使用说明}
+
+\subsection{运行环境与复现}
+
+主程序为 \code{experiment.ipynb}，已从头执行且无报错。实验数据目录通过
+\code{HW_DATA_DIR} 指定，输出目录通过 \code{HW_OUTPUT_DIR} 指定；notebook 会生成
+\code{predictions.csv} 和 \code{experiment_log.csv}，并保存报告所用图表及中间结果。
+实验日志共 30 条记录，实验 ID 在报告、notebook 和日志之间一一对应。
+
+\subsection{AI 工具使用}
+
+本报告和代码编写过程中使用了 OpenAI Codex，主要用于代码的辅助工作。所有实验数值均由本地运行代码得到，没有使用语言模型生成或替代实验结果。
+最终版本对 notebook 执行状态、预测格式、日志唯一性和图表引用进行了检查。
+
+\subsection{文件对应关系}
+
+\begin{itemize}
+  \item \code{experiment.ipynb}：完整可执行实验、图表和误差分析；
+  \item \code{experiment_log.csv}：30 条重要实验记录；
+  \item \code{predictions.csv}：3,000 条私测概率；
+  \item \code{error_analysis.csv}：12 条选中的验证样本及其贡献诊断；
+  \item \code{实验报告.pdf}：由本 TeX 文件编译得到的报告。
+\end{itemize}
+
+\end{document}
